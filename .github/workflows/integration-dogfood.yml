@@ -51,7 +51,7 @@ jobs:
           # without it, and a boot refusal looks like a port that never opens. There is no ./bin/act in
           # this repository, which is what the `--act-binary $(pwd)/bin/act` this replaced could only
           # ever have been.
-          command -v act >&2
+          # command -v act >&2
           ls -l "$CARGO_TARGET_DIR/release/act-mcp"
           "$CARGO_TARGET_DIR/release/act-mcp" serve --workspace "$PWD" > /tmp/act-mcp.log 2>&1 & # nohup
 

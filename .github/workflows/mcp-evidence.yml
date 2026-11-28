@@ -165,6 +165,7 @@ jobs:
       - name: Ask the runner to run coverage, and check what came back
         run: |
           set -euo pipefail
+          echo "using commit hash $(git rev-parse HEAD)"
           scripts/mcp_run.sh \
             --workflow coverage.yml \
             --task coverage \
@@ -343,6 +344,7 @@ jobs:
       - name: Ask the runner to run the benchmarks, and check what came back
         run: |
           set -euo pipefail
+          echo "using commit hash $(git rev-parse HEAD)"
           scripts/mcp_run.sh \
             --workflow benchmarks.yml \
             --task benchmark \
