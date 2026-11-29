@@ -62,8 +62,9 @@ this tree declares, answers --help and names all four subcommands, refuses an un
 with --check report and --check doctor — keeps the headless exit-code contract (0 clean, 1
 findings, 2 could not run) on a real evidence tree.
 
-With no path, the binary is $CARGO_TARGET_DIR (else this repository's target)/debug/fathom — the
-one scripts/ci.sh just built — and a missing default says how to build it instead of printing this.
+With no path, the binary is $CARGO_TARGET_DIR (else this repository's target)/[$CARGO_BUILD_TARGET/]/
+debug/fathom — the one scripts/ci.sh just built — and a missing default says how to build it instead
+of printing this.
 
 Options:
   -h, --help            this text
@@ -140,7 +141,11 @@ py=${PYTHON:-python3}
 if [[ -z "$binary" ]]; then
     # The default is the point: `fathom-doctor` is documented as `scripts/smoke_fathom.sh --check
     # doctor`, a line a person pastes, and demanding the path made the documented form exit 2.
-    binary=${CARGO_TARGET_DIR:-$repo_root/target}/debug/fathom
+    # `<base>/[<triple>/]debug/fathom`, not `<base>/debug/fathom`: a job that names a build target
+    # (`CARGO_BUILD_TARGET`, which is how a container under act keeps to its own triple) moves every
+    # artifact one level deeper, and a default that ignores it says "no binary" about a build that
+    # just succeeded. Same rule as `scripts/ci.sh`'s `debug_bin()` and `scripts/bench.sh`.
+    binary=${CARGO_TARGET_DIR:-$repo_root/target}/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}debug/fathom
     binary_defaulted=1
     if [[ ! -e "$binary" ]]; then
         printf 'smoke_fathom: no binary named, and the default is not there: %s\n  fix: cargo build -p fathom --bin fathom, or name the binary to test as a positional argument\n' \
@@ -172,7 +177,7 @@ if [[ "$size" -lt 100000 ]]; then
 fi
 say "binary   $binary ($size bytes)"
 if [[ "$binary_defaulted" == 1 ]]; then
-    say "         defaulted from \${CARGO_TARGET_DIR:-$repo_root/target}; name a path to test another build"
+    say "         defaulted from \${CARGO_TARGET_DIR:-$repo_root/target}/${CARGO_BUILD_TARGET:+\$CARGO_BUILD_TARGET/}debug; name a path to test another build"
 fi
 
 # ---------------------------------------------------------------------------

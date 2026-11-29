@@ -73,7 +73,7 @@ matters on boxes where `pip` and `python3` disagree about where packages live.
 | `fathom-report` | `cargo test -p fathom --test report`, then `scripts/smoke_fathom.sh --check report <fathom>` | first the two envelope goldens (`report.json`, and `report-sample-tree.json`, which is `scripts/sample_evidence.py`'s tree re-stamped onto the fixture's commits): a renamed, dropped or re-typed field is a failing test, not a broken dashboard downstream. Then the *artefact*: the same binary over the sample tree, checking the envelope's shape, that the tsv header is still the columns a `cut -f` is written against, that `fathom index` lands where the report reads, and that `--fail-on` exits 1 exactly when its own `gate.status` says `findings` |
 | `fathom-doctor` | `scripts/smoke_fathom.sh --check doctor` (ci.sh names the binary it just built; without a path the script takes `target/debug/fathom`) | `fathom doctor --json`'s exit code is derived from its own checks (0 all ok, 1 worst is warn, 2 something failed), every documented check is present, and a directory that is not a work tree is exit 2 — "could not run", never "nothing to report". `doctor` is a command whose whole output is a status, so the status is smoke-tested rather than trusted. Note what this step does *not* do: it smoke-tests the contract on a temporary cache root, where the store is absent and the honest verdict is a `warn`, so a green step is not a claim that `fathom doctor` on your own checkout is clean |
 | `coverage` | `scripts/coverage.sh --check` | the lcov arithmetic (a tracefile whose `LF`/`LH`/`BF`/`BH` totals are known by hand), the three output-path rules, and the `--fail-under` comparison — including that an empty tracefile is *absence* and not a 0% score. The instrumented run is not here: it needs a container and an evidence directory, so it lives in `coverage.yml` (§3a) |
-| `benchmark` | `scripts/bench.sh --check` | the ADR-0002 §3.3 payload rules in both directions: a conforming payload accepted, and each refusal stated by the contract — missing `name`/`value`, a non-finite `value` (null means *failed*, not zero), the 16-character unit bound, eight flat string labels, 2000 bytes per record, 64 metrics, both accepted top-level shapes — shown refusing. Plus the median, including the even-count middle pair, because a mean of five samples is a benchmark one slow container can move |
+| `benchmark` | `scripts/bench.sh --check` | the ADR-0002 §3.3 payload rules in both directions: a conforming payload accepted, and each refusal stated by the contract — missing `name`/`value`, a non-finite `value` (null means *failed*, not zero), the 16-character unit bound, eight flat string labels, 2000 bytes per record, 64 metrics, both accepted top-level shapes — shown refusing. Plus the median, including the even-count middle pair, because a mean of five samples is a benchmark one slow container can move, and plus the release-binary path under and without `CARGO_BUILD_TARGET` — the one part of the script that has to agree with cargo's idea of where artifacts go, and the part a job that names a build target breaks silently |
 | `mcp-driver` | `scripts/mcp_run.sh --check` | the five outcomes of the script `mcp-evidence.yml` trusts its exit code to: published, failed, succeeded-with-nothing, not-advertised, succeeded-with-the-leg-skipped — five real MCP calls to a stub server on loopback through `scripts/mcp_call.sh`. This is the check that the driver *fails* when evidence is missing or when act ran no steps at all, which is the only reason a green evidence job means anything |
 | `schema` | see below | the JSON Schema of both accepted contracts — ADR-0001's tool contract and ADR-0002's evidence format — and ADR↔schema drift |
 | `supply-chain` | `cargo deny check licenses bans sources` + `... advisories`, then a `cargo tree -d` note, then `scripts/check_dependency_firewalls.sh` | licences, duplicate/wildcard policy, dependency provenance, RUSTSEC — over **all three crates**, since one lockfile is one policy — and then the two things `deny.toml` cannot say: that ADR-0005's forbidden edges stay absent *transitively* (`cargo tree`, because `fathom` acquiring `schemars` through `act-evidence`'s `json-schema` feature is invisible in its manifest), and that no crate in any shipped target's graph invokes a C compiler (the refusal ADR-0003, ADR-0006 §5 and ADR-0007 §6 each made) |
@@ -100,7 +100,10 @@ that needs a container daemon belongs behind `#[ignore]` with the reason in its
    `scripts/validate_mi_definition.py`,
    `scripts/validate_metric_model.py` and
    `scripts/validate_fathom_docs.py` — the eight
-   ADR↔contract checkers docs/testing.md calls CI's: ADR-0001's tool contract, ADR-0004's run
+   ADR↔contract checkers docs/testing.md calls CI's (plus
+   `scripts/sync_mi_adr_blocks.py --check`, which is not a checker of the same kind but a generator: it
+   rewrites ADR-0007's two normative blocks from `schema/mi-definition.json` and fails the build where the
+   committed ADR has drifted, so the schema and the ADR cannot land in separate commits): ADR-0001's tool contract, ADR-0004's run
    lifecycle, ADR-0003's isolation protocol, ADR-0005's crate layout, ADR-0006's `.fathom`
    workspace layout, ADR-0007's Maintainability Index, ADR-0008's per-commit metric model, each checked against the
    artifact that implements it (a `schema/*.json` for the first three, `Cargo.toml`/`Cargo.lock` for
@@ -217,12 +220,15 @@ Three files, split on purpose:
 | `benchmarks.yml` | the runner (`act -j benchmark`), or a human | run `scripts/bench.sh`, which writes `$ACTMCP_EVIDENCE_OUT/benchmark.json` |
 | `mcp-evidence.yml` | GitHub, on every push and pull request | start `act-mcp serve`, ask it over MCP to run each producer, assert what came back |
 
-* **Why the producers are separate files.** A job that starts a runner must not be a job a runner runs.
-  `run_workflow` refuses the nested case itself with `act_in_container` (ADR-0006 §10.1), and the
-  `if: ${{ !env.ACT }}` guard on each driver job means that if someone does ask for one, it exits in
-  seconds instead of after a release build. The producers are `workflow_dispatch`-only for the mirror
-  image of the same reason: GitHub never runs them on a push, so the act run is the only run, and the
-  evidence it writes is the evidence the commit gets.
+* **Why the producers are separate files.** A job that starts a runner must not be a job a runner runs,
+  and nothing in `act-mcp` refuses that nested case — there is no `act_in_container` refusal in the contract
+  or the code, so a driver job asked for by the runner would simply *run*, inside a container with no docker
+  socket, and fail after a release build instead of after a toolchain install. Each driver job in
+  `mcp-evidence.yml` therefore opens with a `Refuse a nested runner` step that exits 1 when act's own `ACT`
+  marker is set, and `crates/act-mcp/tests/workflow_guards.rs` fails the build if a job ever starts the
+  server without one. The producers are `workflow_dispatch`-only for the mirror image of the same reason:
+  GitHub never runs them on a push, so the act run is the only run, and the evidence it writes is the
+  evidence the commit gets.
 * **Why the job names are not free-form.** ADR-0002 §3.1 derives a job's category from the *whole words*
   in the job id and its `name:` — `coverage`, and `benchmark` in the singular. So `name: Coverage` and
   `name: Benchmark` are load-bearing: rename the benchmark job to `Benchmarks` and the plural is not the

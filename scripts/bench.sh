@@ -371,6 +371,27 @@ with open(os.environ["OUT"], "w", encoding="utf-8") as handle:
 
 # ------------------------------------------------------------------ self-test
 
+# Where cargo puts a release binary of ours: `<base>/[<triple>/]release/<name>`. Both halves come from
+# the environment rather than from this script — `CARGO_TARGET_DIR` moves the base (the bind-mount
+# SIGBUS note in docs/ci.md §1 is why a workflow pins it elsewhere), and `CARGO_BUILD_TARGET` inserts
+# the triple, which `benchmarks.yml`'s job env sets so a run inside act's container builds the triple
+# that container has instead of the host's. A hardcoded `target/release/fathom` is therefore right on
+# a laptop and wrong in the job that measures this: the binary lands one directory deeper, and
+# `target/release/` is left holding only the host-side artefacts — `build`, `examples`, `incremental`.
+# That trail is how a moved release binary announces itself everywhere (see the R3 rule in
+# crates/act-mcp/tests/workflow_guards.rs), and `scripts/ci.sh` has had this same rule as
+# `release_bin()` all along.
+cargo_release_bin() {
+    # BASE NAME [TRIPLE]. The triple defaults to the environment, which is what the call site wants:
+    # the whole point is to follow whatever cargo was told to build. The self-test names it explicitly
+    # instead, because `ci.yml`'s matrix exports `CARGO_BUILD_TARGET=x86_64-unknown-linux-musl` into
+    # every step of the jobs that run `bench.sh --check`, and a case that means "no triple" cannot
+    # read one from the room it happens to be run in.
+    local base=$1 name=$2
+    local triple=${3-${CARGO_BUILD_TARGET-}}
+    printf '%s/%srelease/%s\n' "$base" "${triple:+$triple/}" "$name"
+}
+
 self_check() {
     need python3
     local dir
@@ -443,6 +464,33 @@ JSON
     }
     printf 'ok   median, including the even-count middle pair\n'
 
+    # 5. the binary path, which is the one part of this script that has to agree with cargo's idea of
+    #    where artifacts go. Both variables are set by workflows rather than by anyone typing the
+    #    command, so the disagreement is invisible locally and total in CI.
+    here=$(cargo_release_bin /base fathom "")
+    [[ $here == /base/release/fathom ]] || {
+        printf 'FAIL no triple should give %s, got %s\n' /base/release/fathom "$here"
+        failures=$((failures + 1))
+    }
+    # A triple of its own rather than the ambient one: a case that only passes under whatever the
+    # matrix exported is not testing the resolution.
+    here=$(cargo_release_bin /base fathom x86_64-unknown-linux-musl)
+    [[ $here == /base/x86_64-unknown-linux-musl/release/fathom ]] || {
+        printf 'FAIL a named triple must appear in the path, got %s\n' "$here"
+        failures=$((failures + 1))
+    }
+    # And the default is the environment, which is what the call site actually relies on.
+    here=$(
+        CARGO_BUILD_TARGET=x86_64-unknown-linux-gnu
+        export CARGO_BUILD_TARGET
+        cargo_release_bin /base fathom
+    )
+    [[ $here == /base/x86_64-unknown-linux-gnu/release/fathom ]] || {
+        printf 'FAIL with CARGO_BUILD_TARGET the triple must appear in the path, got %s\n' "$here"
+        failures=$((failures + 1))
+    }
+    printf 'ok   release binary path, with and without CARGO_BUILD_TARGET\n'
+
     if ((failures)); then
         printf 'bench --check: %s check(s) failed\n' "$failures" >&2
         return 1
@@ -473,16 +521,20 @@ need git
 need awk
 
 ROOT=$(repo_root)
+
+TARGET_DIR=${CARGO_TARGET_DIR:-$ROOT/target}
 if [[ -z $BINARY ]]; then
-    BINARY=$ROOT/target/release/fathom
+    BINARY=$(cargo_release_bin "$TARGET_DIR" fathom)
 fi
 
 if ((!NO_BUILD)); then
-    printf 'bench: building release (pass --no-build to reuse what is there)\n'
+    printf 'bench: building release into %s (pass --no-build to reuse what is there)\n' "$TARGET_DIR"
     (cd "$ROOT" && cargo build --release --bin fathom)
-elif [[ ! -x $BINARY ]]; then
-    die "$BINARY is not there; drop --no-build or pass --binary"
 fi
+# On both paths, not just the `--no-build` one: taken on trust after a build, a binary that cargo put
+# somewhere else surfaced as a failed measurement halfway through the run instead of one line naming
+# the variable that moved it.
+[[ -x $BINARY ]] || die "no fathom binary at $BINARY (CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-unset}, CARGO_BUILD_TARGET=${CARGO_BUILD_TARGET:-unset}); drop --no-build to build it, or name one with --binary"
 
 OS_LABEL=$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)
 RUST_LABEL=$(rustc --version 2>/dev/null | awk '{print $2}' || echo unknown)
