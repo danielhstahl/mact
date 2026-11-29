@@ -177,7 +177,7 @@ if [[ "$size" -lt 100000 ]]; then
 fi
 say "binary   $binary ($size bytes)"
 if [[ "$binary_defaulted" == 1 ]]; then
-    say "         defaulted from \${CARGO_TARGET_DIR:-$repo_root/target}; name a path to test another build"
+    say "         defaulted from \${CARGO_TARGET_DIR:-$repo_root/target}/${CARGO_BUILD_TARGET:+\$CARGO_BUILD_TARGET/}debug; name a path to test another build"
 fi
 
 # ---------------------------------------------------------------------------

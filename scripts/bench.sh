@@ -382,8 +382,14 @@ with open(os.environ["OUT"], "w", encoding="utf-8") as handle:
 # crates/act-mcp/tests/workflow_guards.rs), and `scripts/ci.sh` has had this same rule as
 # `release_bin()` all along.
 cargo_release_bin() {
+    # BASE NAME [TRIPLE]. The triple defaults to the environment, which is what the call site wants:
+    # the whole point is to follow whatever cargo was told to build. The self-test names it explicitly
+    # instead, because `ci.yml`'s matrix exports `CARGO_BUILD_TARGET=x86_64-unknown-linux-musl` into
+    # every step of the jobs that run `bench.sh --check`, and a case that means "no triple" cannot
+    # read one from the room it happens to be run in.
     local base=$1 name=$2
-    printf '%s/%srelease/%s\n' "$base" "${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}" "$name"
+    local triple=${3-${CARGO_BUILD_TARGET-}}
+    printf '%s/%srelease/%s\n' "$base" "${triple:+$triple/}" "$name"
 }
 
 self_check() {
@@ -461,11 +467,19 @@ JSON
     # 5. the binary path, which is the one part of this script that has to agree with cargo's idea of
     #    where artifacts go. Both variables are set by workflows rather than by anyone typing the
     #    command, so the disagreement is invisible locally and total in CI.
-    here=$(cargo_release_bin /base fathom)
+    here=$(cargo_release_bin /base fathom "")
     [[ $here == /base/release/fathom ]] || {
         printf 'FAIL no triple should give %s, got %s\n' /base/release/fathom "$here"
         failures=$((failures + 1))
     }
+    # A triple of its own rather than the ambient one: a case that only passes under whatever the
+    # matrix exported is not testing the resolution.
+    here=$(cargo_release_bin /base fathom x86_64-unknown-linux-musl)
+    [[ $here == /base/x86_64-unknown-linux-musl/release/fathom ]] || {
+        printf 'FAIL a named triple must appear in the path, got %s\n' "$here"
+        failures=$((failures + 1))
+    }
+    # And the default is the environment, which is what the call site actually relies on.
     here=$(
         CARGO_BUILD_TARGET=x86_64-unknown-linux-gnu
         export CARGO_BUILD_TARGET

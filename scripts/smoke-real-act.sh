@@ -177,7 +177,12 @@ report=$repo_root/scripts/realdata_report.py
 mcp_client=$repo_root/scripts/mcp_call.sh
 
 if [[ -z "$BIN" ]]; then
+    # The triple-named layout first when one is named: `CARGO_BUILD_TARGET` moves every artifact one
+    # directory deeper, and a job that runs inside act's container sets it, so the plain paths are the
+    # laptop case rather than the only one. Same rule as `scripts/ci.sh`'s `debug_bin`/`release_bin`.
     for candidate in \
+        "${CARGO_TARGET_DIR:-$repo_root/target}/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}debug/act-mcp" \
+        "${CARGO_TARGET_DIR:-$repo_root/target}/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}release/act-mcp" \
         "${CARGO_TARGET_DIR:-$repo_root/target}/debug/act-mcp" \
         "${CARGO_TARGET_DIR:-$repo_root/target}/release/act-mcp" \
         "$repo_root/target/release/act-mcp"; do
